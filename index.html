@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+    <title>TaskFlow | Smart Task Manager</title>
+    <!-- Separate CSS file link -->
+    <link rel="stylesheet" href="style.css">
+    <!-- Favicon style (simple emoji) -->
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%233b82f6'%3E%3Cpath d='M19 3h-4.18C14.4 1.84 13.3 1 12 1c-1.3 0-2.4.84-2.82 2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-7 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zM7 7h10v2H7V7zm0 4h10v2H7v-2zm0 4h7v2H7v-2z'/%3E%3C/svg%3E">
+</head>
+<body>
+    <div class="app-container">
+        <!-- HEADER SECTION -->
+        <header>
+            <div class="title-badge">
+                <h1>📋 TaskFlow</h1>
+                <span class="badge">priority + due dates</span>
+            </div>
+            <div class="notification-permission">
+                <button id="notifyBtn" class="btn-outline" aria-label="Enable browser notifications">🔔 Enable Alerts</button>
+                <span id="notifyStatus" class="status-tag">⚠️ Notifications off</span>
+            </div>
+        </header>
+
+        <!-- ADD/EDIT TASK FORM -->
+        <div class="form-card">
+            <h3>✏️ Add New Task</h3>
+            <div class="task-form">
+                <div class="form-row">
+                    <div class="input-group">
+                        <label>Task title</label>
+                        <input type="text" id="taskTitle" placeholder="Write report, buy groceries ..." maxlength="120">
+                    </div>
+                    <div class="input-group">
+                        <label>Due Date & Time</label>
+                        <input type="datetime-local" id="taskDueDate">
+                    </div>
+                    <div class="input-group priority-group">
+                        <label>Priority</label>
+                        <select id="taskPriority">
+                            <option value="high">🔴 High</option>
+                            <option value="medium" selected="selected">🟠 Medium</option>
+                            <option value="low">🟢 Low</option>
+                        </select>
+                    </div>
+                    <div class="input-group action-group">
+                        <label>&nbsp;</label>
+                        <button id="addTaskBtn" class="btn-primary">+ Add Task</button>
+                        <button id="cancelEditBtn" class="btn-secondary" style="display: none;">Cancel</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- FILTER & SORT BAR -->
+        <div class="controls-bar">
+            <div class="filter-group">
+                <span>🔍 Filter:</span>
+                <button data-filter="all" class="filter-btn active">All</button>
+                <button data-filter="high" class="filter-btn">High</button>
+                <button data-filter="medium" class="filter-btn">Medium</button>
+                <button data-filter="low" class="filter-btn">Low</button>
+                <button data-filter="overdue" class="filter-btn danger-outline">⚠️ Overdue</button>
+            </div>
+            <div class="sort-group">
+                <span>📅 Sort by:</span>
+                <button id="sortDueDate" class="sort-btn">Due Date ↑</button>
+                <button id="sortPriority" class="sort-btn">Priority</button>
+            </div>
+        </div>
+
+        <!-- TASK LIST SECTION -->
+        <div class="task-list-container">
+            <div class="task-header-stats">
+                <span>📌 Tasks (<span id="taskCount">0</span>)</span>
+                <button id="clearCompletedBtn" class="clear-completed">✔️ Clear Completed</button>
+            </div>
+            <ul id="taskList" class="task-list">
+                <li class="empty-message">✨ No tasks yet. Add your first task above!</li>
+            </ul>
+        </div>
+    </div>
+
+    <script>
+        // ---------- DOM Elements ----------
+        const taskTitleInput = document.getElementById('taskTitle');
+        const taskDueDateInput = document.getElementById('taskDueDate');
+        const taskPrioritySelect = document.getElementById('taskPriority');
+        const addTaskBtn = document.getElementById('addTaskBtn');
+        const cancelEditBtn = document.getElementById('cancelEditBtn');
+        const taskListEl = document.getElementById('taskList');
+        const taskCountSpan = document.getElementById('taskCount');
+        const clearCompletedBtn = document.getElementById('clearCompletedBtn');
+        const sortDueDateBtn = document.getElementById('sortDueDate');
+        const sortPriorityBtn = document.getElementById('sortPriority');
+        const notifyBtn = document.getElementById('notifyBtn');
+        const notifyStatusSpan = document.getElementById('notifyStatus');
+
+        // ---------- State ----------
+        let tasks = [];                // array of task objects
+        let currentEditId = null;     // if editing, store task id
+        let currentFilter = 'all';     // 'all', 'high', 'medium', 'low', 'overdue'
+        let currentSort = 'dueDate';   // 'dueDate' or 'priority'
+        let sortAscending = true;       // due date ascending initially
+        
+        // Notification permission flag
+        let notificationsGranted = false;
+
+        // ---------- Helper: Request & setup browser notifications ----------
+        async function requestNotificationPermission() {
+            if (!("Notification" in window)) {
+                notifyStatusSpan.innerText = "❌ Not supported";
+                notifyStatusSpan.style.color = "#dc2626";
+                return false;
+            }
+            if (Notification.permission === "granted") {
+                notificationsGranted = true;
+                notifyStatusSpan.innerText = "✅ Notifications active";
+                notifyStatusSpan.style.color = "#10b981";
+                return true;
+            }
+            if (Notification.permission !== "denied") {
+                const permission = await Notification.requestPermission();
+                if (permission === "granted") {
+                    notificationsGranted = true;
+                    notifyStatusSpan.innerText = "✅ Notifications active";
+                    notifyStatusSpan.style.color = "#10b981";
+                    return true;
+                } else {
+                    notifyStatusSpan.innerText = "🔕 Notifications blocked";
+                    notifyStatusSpan.style.color = "#f97316";
+                    return false;
+                }
+            } else {
+                notifyStatusSpan.innerText = "🔕 Notifications blocked";
+                notifyStatusSpan.style.color = "#f97316";
+                return false;
+            }
+        }
+
+        // Function to send browser notification (title + body)
+        function sendBrowserNotification(title, body, tag = "task-reminder") {
+            if (!notificationsGranted) return;
+            // using a tag to avoid stacking too many but show latest
+            const notification = new Notification(title, {
+                body: body,
+                icon: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%233b82f6'%3E%3Cpath d='M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.93 6 11v5l-2 2v1h16v-1l-2-2z'/%3E%3C/svg%3E",
+                tag: tag,
+                silent: false,
+            });
+            setTimeout(() => notification.close(), 5000);
+        }
+
+        // Check tasks for due/overdue and show browser alerts (when browser open)
+        function checkDueDatesAndNotify() {
+            if (!notificationsGranted) return;
+            const now = new Date();
+            // For each incomplete task, if due date is within next 30 minutes (due soon) OR overdue & not notified? 
+            // We'll implement a smarter: show notification for tasks that are due today & time passed OR overdue,
+            // but to avoid spam each session, we store lastNotifiedDate per task? Actually we store a property "lastAlertSentAt" 
+            // to avoid repeated alerts every 5 seconds. We'll store a flag in memory, but after reload it may trigger again.
+            // Better: each task has a `notifiedForOverdue` flag (boolean) that resets only when task becomes not overdue? 
+            // For simplicity: check tasks that are incomplete and (due date <= now) OR due within next 15 min.
+            // But to avoid alert storm on every render, we run this on load and after every task update? we'll track active alerts per session via a Set.
+            // Let's implement a 'alertedTaskIds' Set that we clear when tasks are modified.
+            if (!window.alertedTaskIds) window.alertedTaskIds = new Set();
+            
+            tasks.forEach(task => {
+                if (task.completed) return;
+                if (!task.dueDate) return;
+                const dueDateTime = new Date(task.dueDate);
+                if (isNaN(dueDateTime.getTime())) return;
+                const diffMs = dueDateTime - now;
+                const diffMinutes = diffMs / (1000 * 60);
+                // Overdue: diffMinutes <= 0 AND not yet alerted for this task (in current session)
+                const isOverdue = diffMinutes <= 0;
+                // Due soon: within 30 minutes from now and not overdue (but we may also remind for soon tasks)
+                const isDueSoon = (diffMinutes > 0 && diffMinutes <= 30);
+                
+                if ((isOverdue || isDueSoon) && !window.alertedTaskIds.has(task.id)) {
+                    window.alertedTaskIds.add(task.id);
+                    const priorityLabel = task.priority === 'high' ? '🔴 High' : (task.priority === 'medium' ? '🟠 Medium' : '🟢 Low');
+                    const dueFormatted = dueDateTime.toLocaleString();
+                    if (isOverdue) {
+                        sendBrowserNotification(
+                            `⏰ OVERDUE: ${task.title}`,
+                            `Task "${task.title}" (${priorityLabel}) was due on ${dueFormatted}. Please complete!`,
+                            `overdue-${task.id}`
+                        );
+                    } else if (isDueSoon) {
+                        sendBrowserNotification(
+                            `⏳ Reminder: ${task.title}`,
+                            `Task "${task.title}" (${priorityLabel}) is due within 30 minutes at ${dueFormatted}.`,
+                            `soon-${task.id}`
+                        );
+                    }
+                }
+            });
+        }
+
+        // ---------- LocalStorage ----------
+        function saveTasksToLocal() {
+            localStorage.setItem('taskflow_tasks', JSON.stringify(tasks));
+        }
+
+        function loadTasksFromLocal() {
+            const stored = localStorage.getItem('taskflow_tasks');
+            if (stored) {
+                try {
+                    tasks = JSON.parse(stored);
+                    // ensure each task has proper id and fields (migration)
+                    tasks = tasks.filter(t => t && typeof t === 'object').map(t => {
+                        return {
+                            id: t.id || Date.now() + Math.random(),
+                            title: t.title || 'Untitled',
+                            dueDate: t.dueDate || null,
+                            priority: t.priority || 'medium',
+                            completed: t.completed === true,
+                            createdAt: t.createdAt || Date.now()
+                        };
+                    });
+                } catch(e) { tasks = []; }
+            } else {
+                // sample demo tasks
+                tasks = [
+                    { id: '1', title: 'Review project proposal', dueDate: new Date(Date.now() + 3600000).toISOString().slice(0,16), priority: 'high', completed: false, createdAt: Date.now() },
+                    { id: '2', title: 'Schedule team meeting', dueDate: new Date(Date.now() + 86400000).toISOString().slice(0,16), priority: 'medium', completed: false, createdAt: Date.now() },
+                    { id: '3', title: 'Buy office supplies', dueDate: new Date(Date.now() - 3600000).toISOString().slice(0,16), priority: 'low', completed: false, createdAt: Date.now() }
+                ];
+                saveTasksToLocal();
+            }
+        }
+
+        // ---------- Core render: filtering + sorting + display ----------
+        function getFilteredTasks() {
+            let filtered = [...tasks];
+            // filter logic
+            if (currentFilter === 'high') {
+                filtered = filtered.filter(t => t.priority === 'high');
+            } else if (currentFilter === 'medium') {
+                filtered = filtered.filter(t => t.priority === 'medium');
+            } else if (currentFilter === 'low') {
+                filtered = filtered.filter(t => t.priority === 'low');
+            } else if (currentFilter === 'overdue') {
+                const now = new Date();
+                filtered = filtered.filter(t => {
+                    if (t.completed) return false;
+                    if (!t.dueDate) return false;
+                    const due = new Date(t.dueDate);
+                    return !isNaN(due) && due < now;
+                });
+            }
+            // sorting
+            if (currentSort === 'dueDate') {
+                filtered.sort((a, b) => {
+                    let dateA = a.dueDate ? new Date(a.dueDate).getTime() : Number.MAX_SAFE_INTEGER;
+                    let dateB = b.dueDate ? new Date(b.dueDate).getTime() : Number.MAX_SAFE_INTEGER;
+                    if (isNaN(dateA)) dateA = Number.MAX_SAFE_INTEGER;
+                    if (isNaN(dateB)) dateB = Number.MAX_SAFE_INTEGER;
+                    return sortAscending ? dateA - dateB : dateB - dateA;
+                });
+            } else if (currentSort === 'priority') {
+                const priorityWeight = { high: 3, medium: 2, low: 1 };
+                filtered.sort((a, b) => {
+                    return priorityWeight[b.priority] - priorityWeight[a.priority];
+                });
+            }
+            return filtered;
+        }
+
+        function updateTaskStats() {
+            const incompleteCount = tasks.filter(t => !t.completed).length;
+            taskCountSpan.innerText = incompleteCount;
+        }
+
+        function formatDueDate(dateString) {
+            if (!dateString) return '<span class="no-date">📅 No due date</span>';
+            const dueDate = new Date(dateString);
+            if (isNaN(dueDate)) return '<span class="no-date">Invalid date</span>';
+            const now = new Date();
+            const isOverdue = dueDate < now;
+            const todayStr = new Date().toDateString();
+            const dueDateStr = dueDate.toDateString();
+            let relative = '';
+            if (todayStr === dueDateStr) relative = ' (Today)';
+            else if (isOverdue) relative = ' ⏰ Overdue';
+            else relative = '';
+            return `<span class="due-badge ${isOverdue ? 'overdue' : 'future'}">${dueDate.toLocaleString()}${relative}</span>`;
+        }
+
+        function getPriorityIcon(priority) {
+            if (priority === 'high') return '🔴 High';
+            if (priority === 'medium') return '🟠 Medium';
+            return '🟢 Low';
+        }
+
+        function renderTaskList() {
+            const filteredTasks = getFilteredTasks();
+            if (filteredTasks.length === 0) {
+                taskListEl.innerHTML = '<li class="empty-message">📭 No tasks match the current filter.</li>';
+                updateTaskStats();
+                return;
+            }
+            const fragment = document.createDocumentFragment();
+            filteredTasks.forEach(task => {
+                const li = document.createElement('li');
+                li.className = `task-item priority-${task.priority} ${task.completed ? 'completed-task' : ''}`;
+                li.dataset.id = task.id;
+                // left side checkbox and title
+                const leftDiv = document.createElement('div');
+                leftDiv.className = 'task-left';
+                const checkBox = document.createElement('input');
+                checkBox.type = 'checkbox';
+                checkBox.checked = task.completed;
+                checkBox.classList.add('task-checkbox');
+                checkBox.addEventListener('change', (e) => {
+                    e.stopPropagation();
+                    toggleTaskCompletion(task.id, checkBox.checked);
+                });
+                const titleSpan = document.createElement('span');
+                titleSpan.className = 'task-title';
+                titleSpan.innerText = task.title;
+                leftDiv.appendChild(checkBox);
+                leftDiv.appendChild(titleSpan);
+                
+                // right side meta and actions
+                const rightDiv = document.createElement('div');
+                rightDiv.className = 'task-right';
+                const prioritySpan = document.createElement('span');
+                prioritySpan.className = `priority-tag ${task.priority}`;
+                prioritySpan.innerText = getPriorityIcon(task.priority);
+                const dueSpan = document.createElement('span');
+                dueSpan.className = 'due-wrapper';
+                dueSpan.innerHTML = formatDueDate(task.dueDate);
+                const editBtn = document.createElement('button');
+                editBtn.className = 'action-btn edit-btn';
+                editBtn.innerText = '✏️';
+                editBtn.title = 'Edit task';
+                editBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    startEditTask(task.id);
+                });
+                const deleteBtn = document.createElement('button');
+                deleteBtn.className = 'action-btn delete-btn';
+                deleteBtn.innerText = '🗑️';
+                deleteBtn.title = 'Delete task';
+                deleteBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    deleteTaskById(task.id);
+                });
+                rightDiv.appendChild(prioritySpan);
+                rightDiv.appendChild(dueSpan);
+                rightDiv.appendChild(editBtn);
+                rightDiv.appendChild(deleteBtn);
+                li.appendChild(leftDiv);
+                li.appendChild(rightDiv);
+                fragment.appendChild(li);
+            });
+            taskListEl.innerHTML = '';
+            taskListEl.appendChild(fragment);
+            updateTaskStats();
+            // after rendering, check for due/overdue notification alerts (browser)
+            checkDueDatesAndNotify();
+        }
+
+        // ---------- Task CRUD ----------
+        function addOrUpdateTask() {
+            const title = taskTitleInput.value.trim();
+            if (!title) {
+                alert('Please enter a task title.');
+                return;
+            }
+            const dueDate = taskDueDateInput.value ? taskDueDateInput.value : null;
+            const priority = taskPrioritySelect.value;
+            if (currentEditId !== null) {
+                // update existing
+                const index = tasks.findIndex(t => t.id === currentEditId);
+                if (index !== -1) {
+                    tasks[index] = { ...tasks[index], title, dueDate, priority, completed: tasks[index].completed };
+                    // reset alerted for this task because due details changed
+                    if (window.alertedTaskIds) window.alertedTaskIds.delete(currentEditId);
+                }
+                currentEditId = null;
+                addTaskBtn.innerText = '+ Add Task';
+                cancelEditBtn.style.display = 'none';
+            } else {
+                // new task
+                const newTask = {
+                    id: Date.now() + '-' + Math.random().toString(36).substr(2, 6),
+                    title,
+                    dueDate,
+                    priority,
+                    completed: false,
+                    createdAt: Date.now()
+                };
+                tasks.push(newTask);
+            }
+            saveTasksToLocal();
+            resetForm();
+            renderTaskList();
+        }
+
+        function startEditTask(id) {
+            const task = tasks.find(t => t.id === id);
+            if (!task) return;
+            taskTitleInput.value = task.title;
+            taskDueDateInput.value = task.dueDate || '';
+            taskPrioritySelect.value = task.priority;
+            currentEditId = task.id;
+            addTaskBtn.innerText = '✏️ Update Task';
+            cancelEditBtn.style.display = 'inline-block';
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+
+        function cancelEdit() {
+            resetForm();
+            currentEditId = null;
+            addTaskBtn.innerText = '+ Add Task';
+            cancelEditBtn.style.display = 'none';
+        }
+
+        function resetForm() {
+            taskTitleInput.value = '';
+            taskDueDateInput.value = '';
+            taskPrioritySelect.value = 'medium';
+        }
+
+        function toggleTaskCompletion(taskId, completed) {
+            const task = tasks.find(t => t.id === taskId);
+            if (task) {
+                task.completed = completed;
+                // if task completed, we can also remove from alerted set (optional)
+                if (window.alertedTaskIds && completed) window.alertedTaskIds.delete(taskId);
+                saveTasksToLocal();
+                renderTaskList();
+            }
+        }
+
+        function deleteTaskById(id) {
+            if (confirm('Delete this task permanently?')) {
+                tasks = tasks.filter(t => t.id !== id);
+                if (window.alertedTaskIds) window.alertedTaskIds.delete(id);
+                if (currentEditId === id) cancelEdit();
+                saveTasksToLocal();
+                renderTaskList();
+            }
+        }
+
+        function clearCompletedTasks() {
+            const hadCompleted = tasks.some(t => t.completed);
+            if (hadCompleted && confirm('Remove all completed tasks?')) {
+                tasks = tasks.filter(t => !t.completed);
+                saveTasksToLocal();
+                if (currentEditId && !tasks.find(t => t.id === currentEditId)) cancelEdit();
+                renderTaskList();
+            } else if (!hadCompleted) {
+                alert('No completed tasks to clear.');
+            }
+        }
+
+        // ----- Sort & Filter UI sync -----
+        function setFilter(filterType) {
+            currentFilter = filterType;
+            document.querySelectorAll('.filter-btn').forEach(btn => {
+                if (btn.dataset.filter === filterType) btn.classList.add('active');
+                else btn.classList.remove('active');
+            });
+            renderTaskList();
+        }
+
+        function toggleSortDueDate() {
+            if (currentSort === 'dueDate') {
+                sortAscending = !sortAscending;
+                sortDueDateBtn.innerText = sortAscending ? 'Due Date ↑' : 'Due Date ↓';
+            } else {
+                currentSort = 'dueDate';
+                sortAscending = true;
+                sortDueDateBtn.innerText = 'Due Date ↑';
+                sortPriorityBtn.innerText = 'Priority';
+                sortPriorityBtn.classList.remove('active-sort');
+                sortDueDateBtn.classList.add('active-sort');
+            }
+            renderTaskList();
+        }
+
+        function setSortPriority() {
+            currentSort = 'priority';
+            sortPriorityBtn.innerText = 'Priority ↓↑';
+            sortPriorityBtn.classList.add('active-sort');
+            sortDueDateBtn.classList.remove('active-sort');
+            renderTaskList();
+        }
+
+        // initial set active sort style
+        function initEventListeners() {
+            addTaskBtn.addEventListener('click', addOrUpdateTask);
+            cancelEditBtn.addEventListener('click', cancelEdit);
+            clearCompletedBtn.addEventListener('click', clearCompletedTasks);
+            sortDueDateBtn.addEventListener('click', toggleSortDueDate);
+            sortPriorityBtn.addEventListener('click', setSortPriority);
+            notifyBtn.addEventListener('click', async () => {
+                await requestNotificationPermission();
+                // after enabling, resend alerts for tasks that are relevant but not alerted yet (for session)
+                window.alertedTaskIds = new Set(); // reset alerted set to allow potential new notifications
+                checkDueDatesAndNotify();
+                renderTaskList(); // refresh status text
+            });
+            document.querySelectorAll('.filter-btn').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    setFilter(e.target.dataset.filter);
+                });
+            });
+        }
+
+        // run periodic check every minute for due/overdue tasks (browser open)
+        function startAutoNotificationCheck() {
+            setInterval(() => {
+                if (notificationsGranted) {
+                    checkDueDatesAndNotify();
+                }
+            }, 60000); // every minute
+        }
+
+        // initial load
+        function init() {
+            loadTasksFromLocal();
+            renderTaskList();
+            initEventListeners();
+            // check notification permission on load silently
+            if (Notification.permission === "granted") {
+                notificationsGranted = true;
+                notifyStatusSpan.innerText = "✅ Notifications active";
+                notifyStatusSpan.style.color = "#10b981";
+            } else {
+                notifyStatusSpan.innerText = "🔔 Click 'Enable Alerts'";
+            }
+            startAutoNotificationCheck();
+            // Also check on window focus
+            window.addEventListener('focus', () => {
+                if (notificationsGranted) checkDueDatesAndNotify();
+            });
+        }
+        init();
+    </script>
+</body>
+</html>
